@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>中日辞書 JSONデータ作成ツール (修正版)</title>
+<style>
+    :root {
+        --bg-color: #f4f7f9;
+        --panel-bg: #ffffff;
+        --border-color: #dcdcdc;
+        --primary: #2980b9;
+        --secondary: #27ae60;
+        --danger: #c0392b;
+        --text-color: #2c3e50;
+    }
+    body { font-family: "Helvetica Neue", Arial, sans-serif; background: var(--bg-color); color: var(--text-color); padding: 20px; }
+    h1, h2, h3, h4 { margin: 0 0 10px 0; }
+    
+    .container { max-width: 950px; margin: 0 auto; }
+    
+    /* 共通スタイル */
+    input[type="text"], input[type="number"], textarea, select {
+        padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 100%; box-sizing: border-box; margin-bottom: 5px; font-size: 14px;
+    }
+    label { font-size: 0.85em; font-weight: bold; color: #555; display: block; margin-top: 5px; margin-bottom: 2px;}
+    
+    .row { display: flex; gap: 10px; margin-bottom: 5px; align-items: flex-end; }
+    .col { flex: 1; }
+    .col-sm { flex: 0 0 80px; }
+    .col-md { flex: 0 0 150px; }
+    
+    button { cursor: pointer; border: none; padding: 6px 12px; border-radius: 4px; color: #fff; font-size: 0.9em; transition: 0.2s; white-space: nowrap; }
+    button:hover { opacity: 0.8; }
+    .btn-add { background: var(--primary); }
+    .btn-add-sub { background: var(--secondary); font-size: 0.8em; }
+    .btn-del { background: var(--danger); float: right; }
+    .btn-gen { background: #8e44ad; font-size: 1.1em; padding: 12px 20px; width: 100%; margin-top: 20px; font-weight: bold; }
+    .btn-copy { background: #34495e; margin-top: 10px; width: 100%; padding: 10px; }
+
+    /* 階層別ボックス */
+    .box { border: 1px solid var(--border-color); padding: 15px; border-radius: 8px; background: var(--panel-bg); margin-bottom: 15px; position: relative; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+    .root-box { border-left: 6px solid var(--primary); }
+    .compound-container { margin-top: 30px; padding-left: 15px; border-left: 2px dashed #bdc3c7; }
+    .compound-box { background: #fbfbfb; border-left: 6px solid #8e44ad; }
+    .section-box { background: #fdfdfd; border: 1px solid #ddd; margin-left: 10px; margin-top: 15px; border-left: 5px solid #f39c12; }
+    .sense-box { background: #fff; border: 1px solid #eee; margin-left: 20px; margin-top: 10px; border-left: 4px solid #27ae60; padding: 12px; }
+    .example-box { background: #fafafa; border: 1px dashed #bbb; margin-left: 20px; margin-top: 8px; padding: 8px; font-size: 0.95em; }
+    .box-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding-bottom: 5px; border-bottom: 1px solid #eee; }
+
+    #output-area { margin-top: 30px; }
+    #json-output { width: 100%; height: 200px; font-family: monospace; background: #eee; line-height: 1.4; }
+</style>
+</head>
+<body>
+
+<div class="container">
+    <h1>📝 中日辞書データ作成ツール</h1>
+    <p>リストから品詞を選択、または手入力してJSONを作成します。</p>
+
+    <!-- 親字入力エリア -->
+    <div id="root-entry" class="box root-box">
+        <div class="box-header">
+            <h2>親字 (Headword)</h2>
+        </div>
+        <div class="row">
+            <div class="col"><label>簡体字</label><input type="text" class="inp-headword" placeholder="例: 计"></div>
+            <div class="col"><label>繁体字</label><input type="text" class="inp-traditional" placeholder="例: 計"></div>
+            <div class="col"><label>ピンイン</label><input type="text" class="inp-pinyin" placeholder="例: jì"></div>
+            <div class="col"><label>カタカナ</label><input type="text" class="inp-katakana" placeholder="例: チー"></div>
+        </div>
+        <div class="row">
+            <div class="col"><label>重要度</label><input type="text" class="inp-rank" placeholder="例: *, +"></div>
+            <div class="col"><label>タグ (カンマ区切り)</label><input type="text" class="inp-tags" placeholder="例: 部首"></div>
+            <div class="col-sm"><label>肩数字</label><input type="number" class="inp-homonym" placeholder="1"></div>
+        </div>
+
+        <div id="root-sections"></div>
+        <div style="margin-top: 15px;">
+            <button class="btn-add" onclick="addSection('root-sections')">＋ 品詞ブロックを追加</button>
+        </div>
+
+        <div class="compound-container">
+            <h3>熟語 (Compounds)</h3>
+            <div id="compounds-list"></div>
+            <div style="margin-top: 15px;">
+                <button class="btn-add" style="background:#8e44ad" onclick="addCompound()">＋ 熟語を追加</button>
+            </div>
+        </div>
+    </div>
+
+    <button class="btn-gen" onclick="generateJSON()">JSONを生成する</button>
+
+    <div id="output-area">
+        <textarea id="json-output" readonly></textarea>
+        <button class="btn-copy" onclick="copyToClipboard()">クリップボードにコピー</button>
+    </div>
+</div>
+
+<script>
+    const POS_LIST = [
+        { val: "名", label: "名 (名詞)" },
+        { val: "動", label: "動 (動詞)" },
+        { val: "助動", label: "助動 (助動詞)" },
+        { val: "形", label: "形 (形容詞)" },
+        { val: "副", label: "副 (副詞)" },
+        { val: "代", label: "代 (代詞)" },
+        { val: "数", label: "数 (数詞)" },
+        { val: "量", label: "量 (量詞)" },
+        { val: "前", label: "前 (前置詞)" },
+        { val: "接", label: "接 (接続詞)" },
+        { val: "助", label: "助 (助詞)" },
+        { val: "感", label: "感 (感嘆詞)" },
+        { val: "擬", label: "擬 (擬声語・擬態語)" },
+        { val: "接頭", label: "接頭 (接頭辞)" },
+        { val: "接尾", label: "接尾 (接尾辞)" },
+        { val: "呼", label: "呼 (呼応表現)" },
+        { val: "組", label: "組 (組み合わせ表現)" },
+        { val: "単用不可", label: "単用不可" }
+    ];
+
+    function createPosSelectorHTML(targetClass) {
+        let options = `<option value="">＋リストから追加</option>`;
+        POS_LIST.forEach(item => {
+            options += `<option value="${item.val}">${item.label}</option>`;
+        });
+        return `<select onchange="appendPos(this, '${targetClass}')" style="background-color:#fffbea; border-color:#f39c12;">${options}</select>`;
+    }
+
+    function appendPos(selectEl, targetClass) {
+        const val = selectEl.value;
+        if (!val) return;
+        const row = selectEl.closest('.row');
+        const input = row.querySelector('.' + targetClass);
+        if (input) {
+            let currentVal = input.value.trim();
+            if (currentVal.length > 0) {
+                if (!currentVal.includes(val)) {
+                    input.value = currentVal + ", " + val;
+                }
+            } else {
+                input.value = val;
+            }
+        }
+        selectEl.value = "";
+    }
+
+    function createExampleHTML() {
+        return `
+            <div class="example-box">
+                <div style="display:flex; justify-content:space-between; margin-bottom:5px;">
+                    <strong style="color:#555;">例文</strong>
+                    <button class="btn-del" style="float:none; padding:2px 8px; font-size:0.8em;" onclick="this.closest('.example-box').remove()">削除</button>
+                </div>
+                <div class="row">
+                    <div class="col"><input type="text" class="ex-zh" placeholder="中国語: 参观者计十万人次"></div>
+                    <div class="col"><input type="text" class="ex-pinyin" placeholder="ピンイン"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><input type="text" class="ex-ja" placeholder="日本語: 参観者数は..."></div>
+                    <div class="col-sm"><input type="text" class="ex-type" placeholder="会話"></div>
+                </div>
+            </div>`;
+    }
+
+    function createSenseHTML() {
+        return `
+            <div class="box sense-box">
+                <div class="box-header">
+                    <h4 style="margin:0;">語義 (Sense)</h4>
+                    <button class="btn-del" onclick="this.closest('.sense-box').remove()">語義削除</button>
+                </div>
+                <div class="row">
+                    <div class="col"><label>定義</label><input type="text" class="sense-def" placeholder="例: 数える、計算する"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><label>補足 (Notes)</label><input type="text" class="sense-notes" placeholder="文法など"></div>
+                    <div class="col"><label>タグ (同, 反 など)</label><input type="text" class="sense-tags"></div>
+                </div>
+                
+                <div class="examples-container"></div>
+                <div style="margin-top:10px;">
+                    <button class="btn-add-sub" onclick="addExample(this)">＋ 例文を追加</button>
+                </div>
+            </div>`;
+    }
+
+    function createSectionHTML() {
+        const selector = createPosSelectorHTML('sec-pos');
+        return `
+            <div class="box section-box">
+                <div class="box-header">
+                    <h4 style="margin:0; color:#e67e22;">品詞ブロック</h4>
+                    <button class="btn-del" onclick="this.closest('.section-box').remove()">ブロック削除</button>
+                </div>
+                <div class="row">
+                    <div class="col">
+                        <label>品詞 (手入力可、複数可)</label>
+                        <input type="text" class="sec-pos" placeholder="例: 名, 動">
+                    </div>
+                    <div class="col-md">
+                        <label>リストから選択</label>
+                        ${selector}
+                    </div>
+                    <div class="col-sm"><label>ID</label><input type="number" class="sec-id" style="width:100%" placeholder="1"></div>
+                </div>
+
+                <div class="senses-container"></div>
+                <div style="margin-top:10px;">
+                    <button class="btn-add-sub" style="background:#27ae60" onclick="addSense(this)">＋ 語義を追加</button>
+                </div>
+            </div>`;
+    }
+
+    function createCompoundHTML() {
+        return `
+            <div class="box compound-box">
+                <div class="box-header">
+                    <h4 style="margin:0; color:#8e44ad;">熟語データ</h4>
+                    <button class="btn-del" onclick="this.closest('.compound-box').remove()">熟語削除</button>
+                </div>
+                <div class="row">
+                    <div class="col"><label>熟語(簡)</label><input type="text" class="cmp-headword" placeholder="例: 计划"></div>
+                    <div class="col"><label>繁体字</label><input type="text" class="cmp-traditional"></div>
+                    <div class="col"><label>ピンイン</label><input type="text" class="cmp-pinyin" placeholder="jìhuà"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><label>タグ</label><input type="text" class="cmp-tags" placeholder="重要, 電脳"></div>
+                </div>
+                
+                <div class="compound-sections-container"></div>
+                <div style="margin-top:15px;">
+                    <button class="btn-add" onclick="addSectionToCompound(this)">＋ 品詞ブロックを追加</button>
+                </div>
+            </div>`;
+    }
+
+    // --- 【修正済み】追加系関数 ---
+    // ボタンの親要素の位置に依存せず、親のボックスからターゲットのコンテナを探す方式に変更
+
+    function addSection(containerId) {
+        const container = document.getElementById(containerId);
+        const div = document.createElement('div');
+        div.innerHTML = createSectionHTML();
+        container.appendChild(div.firstElementChild);
+    }
+
+    function addSectionToCompound(btn) {
+        // ボタンが含まれる「compound-box」を探し、その中の「compound-sections-container」を取得
+        const compoundBox = btn.closest('.compound-box');
+        const container = compoundBox.querySelector('.compound-sections-container');
+        
+        const div = document.createElement('div');
+        div.innerHTML = createSectionHTML();
+        container.appendChild(div.firstElementChild);
+    }
+
+    function addSense(btn) {
+        // ボタンが含まれる「section-box」を探し、その中の「senses-container」を取得
+        const sectionBox = btn.closest('.section-box');
+        const container = sectionBox.querySelector('.senses-container');
+
+        const div = document.createElement('div');
+        div.innerHTML = createSenseHTML();
+        container.appendChild(div.firstElementChild);
+    }
+
+    function addExample(btn) {
+        // ボタンが含まれる「sense-box」を探し、その中の「examples-container」を取得
+        const senseBox = btn.closest('.sense-box');
+        const container = senseBox.querySelector('.examples-container');
+
+        const div = document.createElement('div');
+        div.innerHTML = createExampleHTML();
+        container.appendChild(div.firstElementChild);
+    }
+
+    function addCompound() {
+        const container = document.getElementById('compounds-list');
+        const div = document.createElement('div');
+        div.innerHTML = createCompoundHTML();
+        container.appendChild(div.firstElementChild);
+    }
+
+    // --- JSON生成ロジック ---
+    function getVal(el, selector) {
+        const input = el.querySelector(selector);
+        return input ? input.value.trim() : "";
+    }
+
+    function getArray(el, selector) {
+        const val = getVal(el, selector);
+        return val ? val.split(/[,、]\s*/).filter(v => v) : [];
+    }
+
+    function collectExamples(senseEl) {
+        const exs = [];
+        senseEl.querySelectorAll('.example-box').forEach(exEl => {
+            const zh = getVal(exEl, '.ex-zh');
+            if (!zh) return;
+            const exObj = {
+                zh: zh,
+                pinyin: getVal(exEl, '.ex-pinyin'),
+                ja: getVal(exEl, '.ex-ja')
+            };
+            const type = getVal(exEl, '.ex-type');
+            if (type) exObj.type = type;
+            exs.push(exObj);
+        });
+        return exs;
+    }
+
+    function collectSenses(sectionEl) {
+        const senses = [];
+        sectionEl.querySelectorAll('.sense-box').forEach(senseEl => {
+            const def = getVal(senseEl, '.sense-def');
+            if (!def) return;
+            
+            const senseObj = {
+                definition: def,
+                tags: getArray(senseEl, '.sense-tags'),
+                notes: getVal(senseEl, '.sense-notes'),
+                examples: collectExamples(senseEl)
+            };
+            if (senseObj.tags.length === 0) delete senseObj.tags;
+            if (!senseObj.notes) delete senseObj.notes;
+            if (senseObj.examples.length === 0) delete senseObj.examples;
+
+            senses.push(senseObj);
+        });
+        return senses;
+    }
+
+    function collectSections(containerEl) {
+        const sections = [];
+        Array.from(containerEl.children).forEach(child => {
+            if (child.classList.contains('section-box')) {
+                const parts = getArray(child, '.sec-pos');
+                const id = getVal(child, '.sec-id');
+                const sectionObj = {
+                    parts_of_speech: parts,
+                    senses: collectSenses(child.querySelector('.senses-container'))
+                };
+                if (id) sectionObj.section_id = parseInt(id);
+                sections.push(sectionObj);
+            }
+        });
+        return sections;
+    }
+
+    function collectCompounds() {
+        const compounds = [];
+        document.querySelectorAll('#compounds-list > .compound-box').forEach(cmpEl => {
+            const hw = getVal(cmpEl, '.cmp-headword');
+            if (!hw) return;
+
+            const cmpObj = {
+                headword: hw,
+                traditional: getVal(cmpEl, '.cmp-traditional'),
+                pinyin: getVal(cmpEl, '.cmp-pinyin'),
+                tags: getArray(cmpEl, '.cmp-tags'),
+                sections: collectSections(cmpEl.querySelector('.compound-sections-container'))
+            };
+            
+            if (!cmpObj.traditional) delete cmpObj.traditional;
+            if (cmpObj.tags.length === 0) delete cmpObj.tags;
+
+            compounds.push(cmpObj);
+        });
+        return compounds;
+    }
+
+    function generateJSON() {
+        const rootEl = document.getElementById('root-entry');
+        
+        const headword = getVal(rootEl, '.inp-headword');
+        if (!headword) {
+            alert("親字（簡体字）は必須です。");
+            return;
+        }
+
+        const entry = {
+            headword: headword,
+            traditional: getVal(rootEl, '.inp-traditional'),
+            pinyin: getVal(rootEl, '.inp-pinyin'),
+            katakana: getVal(rootEl, '.inp-katakana'),
+            rank: getVal(rootEl, '.inp-rank'),
+            tags: getArray(rootEl, '.inp-tags'),
+            homonym_index: getVal(rootEl, '.inp-homonym') ? parseInt(getVal(rootEl, '.inp-homonym')) : undefined,
+            sections: collectSections(document.getElementById('root-sections')),
+            compounds: collectCompounds()
+        };
+
+        if (!entry.traditional) delete entry.traditional;
+        if (!entry.rank) delete entry.rank;
+        if (entry.tags.length === 0) delete entry.tags;
+        if (!entry.homonym_index) delete entry.homonym_index;
+        if (entry.compounds.length === 0) delete entry.compounds;
+
+        const output = [entry];
+        const jsonStr = JSON.stringify(output, null, 2);
+        document.getElementById('json-output').value = jsonStr;
+    }
+
+    function copyToClipboard() {
+        const textArea = document.getElementById('json-output');
+        textArea.select();
+        navigator.clipboard.writeText(textArea.value).then(() => {
+            alert("コピーしました！");
+        }, () => {
+            alert("コピーに失敗しました。");
+        });
+    }
+    
+    window.onload = function() {
+        addSection('root-sections');
+    };
+
+</script>
+</body>
+</html>
